@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 public final class MarkdownV2Renderer {
     private static final Pattern ENTITY = Pattern.compile(
             "(?s)```(.*?)```|\\[([^\\]\\n]+)]\\(([^)\\n]+)\\)|`([^`\\n]+)`|\\*\\*([^*\\n]+)\\*\\*|\\*([^*\\n]+)\\*");
-    private static final String SPECIALS = "_*[]()~`>#+-=|{}.!";
+    private static final String SPECIALS = "\\\\_*[]()~`>#+-=|{}.!";
 
     private MarkdownV2Renderer() {}
 

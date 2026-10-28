@@ -28,7 +28,8 @@ public final class HarnessInboundRouter {
     public Optional<HarnessEnvelope> route(TelegramPayloads.TelegramInboundMessage inbound) {
         if (!isPrivateChat(inbound)) return Optional.empty();
         if ("callback_query".equals(inbound.updateType())) return handleCallback(inbound).envelope();
-        if (inbound.chatId() == null || inbound.chatId().isBlank() || inbound.text() == null || inbound.text().isBlank()) {
+        if (inbound.chatId() == null || inbound.chatId().isBlank()
+                || ((inbound.text() == null || inbound.text().isBlank()) && inbound.images().isEmpty())) {
             return Optional.empty();
         }
         if ("/renew".equals(inbound.text())) {

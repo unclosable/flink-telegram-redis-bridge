@@ -42,8 +42,8 @@ public final class HarnessOutboundSourceFunction extends RichSourceFunction<Stri
     private final long reclaimIntervalMillis;
     private final Set<String> allowedBotIds;
     private final boolean groupMessageEnabled;
-    private final HarnessRedisStreamClient providedClient;
-    private final QuestionCallbackRegistry providedCallbackRegistry;
+    private transient HarnessRedisStreamClient providedClient;
+    private transient QuestionCallbackRegistry providedCallbackRegistry;
 
     private transient HarnessRedisStreamClient client;
     private transient HarnessOutboundProcessor processor;
@@ -98,7 +98,7 @@ public final class HarnessOutboundSourceFunction extends RichSourceFunction<Stri
                         stream,
                         group,
                         new HarnessEnvelopeParser(),
-                        new HarnessOutboundRouter(allowedBotIds, groupMessageEnabled),
+                        new HarnessOutboundRouter(allowedBotIds, groupMessageEnabled, AppConfig.load().telegramOutboundImageMaxBytes()),
                         new ObjectMapper(),
                         callbackRegistry);
         try {

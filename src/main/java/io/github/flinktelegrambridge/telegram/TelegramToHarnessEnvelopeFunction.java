@@ -16,8 +16,8 @@ public final class TelegramToHarnessEnvelopeFunction extends RichFlatMapFunction
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private transient QuestionCallbackRegistry callbackRegistry;
     private transient HarnessInboundRouter router;
-    private final QuestionCallbackRegistry providedRegistry;
-    private final TelegramCallbackResponder providedResponder;
+    private transient QuestionCallbackRegistry providedRegistry;
+    private transient TelegramCallbackResponder providedResponder;
     private transient TelegramCallbackResponder responder;
 
     public TelegramToHarnessEnvelopeFunction() {

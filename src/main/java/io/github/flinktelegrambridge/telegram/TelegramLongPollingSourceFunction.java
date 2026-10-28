@@ -15,6 +15,14 @@ import org.telegram.telegrambots.meta.api.objects.User;
 import org.telegram.telegrambots.meta.api.objects.chat.Chat;
 import org.telegram.telegrambots.meta.api.objects.message.Message;
 import org.telegram.telegrambots.meta.api.objects.message.MaybeInaccessibleMessage;
+import org.telegram.telegrambots.meta.api.objects.photo.PhotoSize;
+import org.telegram.telegrambots.meta.api.objects.Document;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
+import org.telegram.telegrambots.meta.generics.TelegramClient;
+import okhttp3.OkHttpClient;
+import java.util.concurrent.TimeUnit;
+import java.util.List;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,6 +44,9 @@ public final class TelegramLongPollingSourceFunction extends RichSourceFunction<
 
     private transient TelegramBotsLongPollingApplication application;
     private transient BotSession botSession;
+    private transient TelegramClient mediaClient;
+    /** Runtime-only: never let the Telegram HTTP client become serialized operator state. */
+    private transient TelegramMediaDownloader mediaDownloader;
 
     public TelegramLongPollingSourceFunction() {
         this(null, AppConfig.load().telegramBotToken());
@@ -80,6 +91,13 @@ public final class TelegramLongPollingSourceFunction extends RichSourceFunction<
     private void startSession(SourceContext<String> ctx) throws Exception {
         closeApplication();
         application = new TelegramBotsLongPollingApplication();
+        AppConfig config = AppConfig.load();
+        mediaClient = new OkHttpTelegramClient(new OkHttpClient.Builder()
+                .connectTimeout(config.telegramInboundImageConnectTimeoutMillis(), TimeUnit.MILLISECONDS)
+                .readTimeout(config.telegramInboundImageReadTimeoutMillis(), TimeUnit.MILLISECONDS)
+                .callTimeout(config.telegramInboundImageCallTimeoutMillis(), TimeUnit.MILLISECONDS)
+                .build(), botToken);
+        mediaDownloader = new TelegramMediaDownloader(mediaClient, config.telegramInboundImageMaxBytes());
         botSession =
                 application.registerBot(
                         botToken,
@@ -90,12 +108,17 @@ public final class TelegramLongPollingSourceFunction extends RichSourceFunction<
                                     return;
                                 }
                                 try {
-                                    String payload = MAPPER.writeValueAsString(normalizeUpdate(update, botId));
+                                    String payload = MAPPER.writeValueAsString(normalizeUpdate(update, botId,
+                                            mediaDownloader, config.telegramInboundImageMaxCount()));
                                     synchronized (ctx.getCheckpointLock()) {
                                         if (running.get()) {
                                             ctx.collect(payload);
                                         }
                                     }
+                                } catch (ImageRetrievalException imageFailure) {
+                                    // A failed GetFile/download is update-local: it has already been noticed and
+                                    // must not tear down an otherwise healthy polling session or emit an envelope.
+                                    LOG.warn("Dropping update {} after image retrieval failure", update.getUpdateId(), imageFailure);
                                 } catch (Exception exception) {
                                     LOG.error("Telegram update consumption failed: {}", exception.getMessage(), exception);
                                     asyncFailure.compareAndSet(null, exception);
@@ -122,6 +145,12 @@ public final class TelegramLongPollingSourceFunction extends RichSourceFunction<
     }
 
     static TelegramPayloads.TelegramInboundMessage normalizeUpdate(Update update, String botId) throws Exception {
+        return normalizeUpdate(update, botId, null);
+    }
+    static TelegramPayloads.TelegramInboundMessage normalizeUpdate(Update update, String botId, TelegramMediaDownloader downloader) throws Exception {
+        return normalizeUpdate(update, botId, downloader, Integer.MAX_VALUE);
+    }
+    static TelegramPayloads.TelegramInboundMessage normalizeUpdate(Update update, String botId, TelegramMediaDownloader downloader, int maxImageCount) throws Exception {
         Update normalizedUpdate = requireNonNull(update, "Telegram update must not be null.");
         String updateType = resolveUpdateType(normalizedUpdate);
         CallbackQuery callbackQuery = normalizedUpdate.hasCallbackQuery() ? normalizedUpdate.getCallbackQuery() : null;
@@ -129,6 +158,7 @@ public final class TelegramLongPollingSourceFunction extends RichSourceFunction<
         MaybeInaccessibleMessage callbackMessage = callbackQuery == null ? null : callbackQuery.getMessage();
         Chat chat = message != null ? message.getChat() : callbackMessage == null ? null : callbackMessage.getChat();
         User from = message != null ? message.getFrom() : callbackQuery == null ? null : callbackQuery.getFrom();
+        List<TelegramPayloads.TelegramInboundImage> images = message == null || downloader == null ? List.of() : capImages(images(message, normalizedUpdate.getUpdateId(), downloader, maxImageCount), maxImageCount);
         return new TelegramPayloads.TelegramInboundMessage(
                 "telegram",
                 botId,
@@ -141,12 +171,48 @@ public final class TelegramLongPollingSourceFunction extends RichSourceFunction<
                 from == null ? null : from.getId(),
                 from == null ? null : from.getUserName(),
                 from == null ? null : from.getFirstName(),
-                message == null ? null : message.getText(),
+                message == null ? null : (message.getCaption() == null ? message.getText() : message.getCaption()),
                 message != null ? message.getDate() : callbackMessage == null ? null : callbackMessage.getDate(),
                 MAPPER.writeValueAsString(normalizedUpdate),
                 callbackQuery == null ? null : callbackQuery.getId(),
                 callbackQuery == null ? null : callbackQuery.getData(),
-                message == null || message.getReplyToMessage() == null ? null : message.getReplyToMessage().getMessageId());
+                message == null || message.getReplyToMessage() == null ? null : message.getReplyToMessage().getMessageId(), images);
+    }
+
+    private static List<TelegramPayloads.TelegramInboundImage> images(Message message, Integer updateId, TelegramMediaDownloader downloader, int maxImageCount) throws Exception {
+        try {
+            if (message.getPhoto() != null && !message.getPhoto().isEmpty()) {
+                List<PhotoSize> candidates = message.getPhoto();
+                return candidates.stream().max(java.util.Comparator.comparingInt(p -> p.getFileSize() == null ? 0 : p.getFileSize()))
+                        .map(photo -> {
+                            try { return downloader.download(photo.getFileId(), "image/jpeg", "photo-" + updateId + ".jpg", photo.getWidth(), photo.getHeight()); }
+                            catch (Exception failure) { throw new ImageRetrievalException(failure); }
+                        }).map(List::of).orElse(List.of());
+            }
+            Document document = message.getDocument();
+            if (document != null && document.getMimeType() != null && document.getMimeType().startsWith("image/")) {
+                if (!java.util.Set.of("image/png", "image/jpeg", "image/webp", "image/gif").contains(document.getMimeType().toLowerCase())) {
+                    throw new IllegalArgumentException("unsupported image type " + document.getMimeType());
+                }
+                return List.of(downloader.download(document.getFileId(), document.getMimeType(), document.getFileName(), null, null));
+            }
+            return List.of();
+        } catch (Exception failure) {
+            String chatId = message.getChatId() == null ? null : message.getChatId().toString();
+            LOG.error("Telegram image retrieval failed: {}", failure.getMessage(), failure);
+            if (chatId != null) try { downloader.sendNotice(chatId, failure.getMessage()); } catch (Exception ignored) { LOG.warn("Unable to send image retrieval notice to {}", chatId); }
+            throw new ImageRetrievalException(failure);
+        }
+    }
+
+    private static List<TelegramPayloads.TelegramInboundImage> capImages(List<TelegramPayloads.TelegramInboundImage> images, int maxImageCount) {
+        if (images.size() <= maxImageCount) return images;
+        LOG.warn("Dropping {} inbound image(s) above configured cap {}", images.size() - maxImageCount, maxImageCount);
+        return List.copyOf(images.subList(0, maxImageCount));
+    }
+
+    private static final class ImageRetrievalException extends RuntimeException {
+        ImageRetrievalException(Throwable cause) { super(cause.getMessage(), cause); }
     }
 
     private static String normalizeBotId(String botId) {

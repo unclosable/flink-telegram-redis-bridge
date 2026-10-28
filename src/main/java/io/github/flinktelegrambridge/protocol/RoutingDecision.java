@@ -9,13 +9,13 @@ import java.util.List;
 public final class RoutingDecision {
 
     private final boolean forward;
-    private final List<TelegramPayloads.TelegramOutboundMessage> outboundMessages;
+    private final List<Object> outboundMessages;
     private final List<QuestionCallbackBinding> callbackBindings;
     private final String reason;
 
     private RoutingDecision(
             boolean forward,
-            List<TelegramPayloads.TelegramOutboundMessage> outboundMessages,
+            List<Object> outboundMessages,
             List<QuestionCallbackBinding> callbackBindings,
             String reason) {
         this.forward = forward;
@@ -28,8 +28,12 @@ public final class RoutingDecision {
         return forward(List.of(message), List.of());
     }
 
+    public static RoutingDecision forwardPayloads(List<?> messages) {
+        return new RoutingDecision(true, List.copyOf(messages), List.of(), null);
+    }
+
     public static RoutingDecision forward(
-            List<TelegramPayloads.TelegramOutboundMessage> messages,
+            List<? extends TelegramPayloads.TelegramOutboundMessage> messages,
             List<QuestionCallbackBinding> callbackBindings) {
         return new RoutingDecision(true, List.copyOf(messages), List.copyOf(callbackBindings), null);
     }
@@ -43,10 +47,10 @@ public final class RoutingDecision {
     }
 
     public TelegramPayloads.TelegramOutboundMessage outboundMessage() {
-        return outboundMessages.isEmpty() ? null : outboundMessages.get(0);
+        return outboundMessages.isEmpty() ? null : (TelegramPayloads.TelegramOutboundMessage) outboundMessages.get(0);
     }
 
-    public List<TelegramPayloads.TelegramOutboundMessage> outboundMessages() {
+    public List<Object> outboundMessages() {
         return outboundMessages;
     }
 

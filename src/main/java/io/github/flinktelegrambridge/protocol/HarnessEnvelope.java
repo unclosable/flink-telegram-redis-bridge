@@ -49,6 +49,7 @@ public record HarnessEnvelope(
     public static final String TYPE_QUESTION_ANSWER = "question_answer";
 
     public static final String CONTENT_TEXT = "text";
+    public static final String CONTENT_IMAGES = "images";
 
     public HarnessEnvelope {
         content = content == null ? JSON.createObjectNode() : content;
@@ -70,6 +71,17 @@ public record HarnessEnvelope(
     public static HarnessEnvelope fromInbound(TelegramPayloads.TelegramInboundMessage inbound) {
         Map<String, Object> content = new LinkedHashMap<>();
         content.put(CONTENT_TEXT, inbound.text());
+        if (inbound.images() != null && !inbound.images().isEmpty()) {
+            content.put(CONTENT_IMAGES, inbound.images().stream().map(image -> {
+                Map<String, Object> value = new LinkedHashMap<>();
+                value.put("media_type", image.mediaType());
+                value.put("name", image.name());
+                value.put("width", image.width());
+                value.put("height", image.height());
+                value.put("data", image.data());
+                return value;
+            }).toList());
+        }
 
         Map<String, Object> metadata = metadataFromInbound(inbound);
 

@@ -43,6 +43,44 @@ class HarnessOutboundRouterTest {
     }
 
     @Test
+    void resolvesBotIdFromMetadataBeforeConversationId() {
+        HarnessEnvelope envelope = envelope("telegram:operator:chat:7365099493", Map.of("botId", "personal"),
+                "assistant_message", text("hi"));
+
+        assertEquals("personal", HarnessOutboundRouter.resolveBotId(envelope));
+    }
+
+    @Test
+    void resolvesOperatorBotIdFromConversationIdFallback() {
+        HarnessEnvelope envelope = envelope("telegram:operator:chat:7365099493", Map.of(), "assistant_message", text("hi"));
+
+        assertEquals("operator", HarnessOutboundRouter.resolveBotId(envelope));
+    }
+
+    @Test
+    void resolvesPersonalBotIdFromConversationIdFallback() {
+        HarnessEnvelope envelope = envelope("telegram:personal:chat:7365099493", Map.of(), "assistant_message", text("hi"));
+
+        assertEquals("personal", HarnessOutboundRouter.resolveBotId(envelope));
+    }
+
+    @Test
+    void returnsNullForLegacyConversationIdWithoutBotId() {
+        HarnessEnvelope envelope = envelope("telegram:chat:7365099493", Map.of(), "assistant_message", text("hi"));
+
+        assertNull(HarnessOutboundRouter.resolveBotId(envelope));
+    }
+
+    @Test
+    void returnsNullForAbsentOrMalformedBotConversationId() {
+        HarnessEnvelope absent = envelope(null, Map.of(), "assistant_message", text("hi"));
+        HarnessEnvelope malformed = envelope("telegram::chat:7365099493", Map.of(), "assistant_message", text("hi"));
+
+        assertNull(HarnessOutboundRouter.resolveBotId(absent));
+        assertNull(HarnessOutboundRouter.resolveBotId(malformed));
+    }
+
+    @Test
     void returnsNullWhenChatIdUnresolvable() {
         HarnessEnvelope envelope = envelope("weird:conversation", new LinkedHashMap<>(), "assistant_message", text("hi"));
         assertNull(HarnessOutboundRouter.resolveChatId(envelope));
@@ -72,6 +110,17 @@ class HarnessOutboundRouterTest {
         RoutingDecision decision = router.route(HarnessParseResult.valid(envelope));
         assertTrue(decision.shouldForward());
         assertEquals("ops-bot", decision.outboundMessage().botId());
+    }
+
+    @Test
+    void routesAssistantMessageWithBotIdRecoveredFromOperatorConversation() {
+        HarnessEnvelope envelope = envelope("telegram:operator:chat:7365099493", Map.of(),
+                "assistant_message", text("hello"));
+
+        RoutingDecision decision = router.route(HarnessParseResult.valid(envelope));
+
+        assertTrue(decision.shouldForward());
+        assertEquals("operator", decision.outboundMessage().botId());
     }
 
     @Test

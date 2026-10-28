@@ -13,8 +13,10 @@ import java.util.Set;
 public final class AppConfig {
     private static final AppConfig INSTANCE = loadConfig();
     private final String redisUri, redisUsername, redisPassword, inboundStream, outboundStream, consumerGroup;
-    private final long idleWaitMillis, callbackRegistryTtlSeconds;
-    private final boolean inboundPrivateOnly, groupMessageEnabled;
+    private final long idleWaitMillis, callbackRegistryTtlSeconds, telegramOutboundRetryInitialBackoffMillis, telegramInboundImageMaxBytes, telegramOutboundImageMaxBytes, telegramInboundImageConnectTimeoutMillis, telegramInboundImageReadTimeoutMillis, telegramInboundImageCallTimeoutMillis;
+    private final int telegramOutboundMaxAttempts, telegramInboundImageMaxCount;
+    private final boolean inboundPrivateOnly, groupMessageEnabled, telegramOutboundDeadLetterEnabled;
+    private final String telegramOutboundDeadLetterStream;
     private final String legacyToken, defaultChatId;
     private final List<TelegramBotConfig> telegramBots;
     public record TelegramBotConfig(String id, String token, String defaultChatId) implements Serializable {}
@@ -27,6 +29,16 @@ public final class AppConfig {
         consumerGroup = value(p, "harness.redis.consumer-group", "HARNESS_REDIS_CONSUMER_GROUP", "flink.telegram.bridge.consumerGroup", "flink-harness-inbound");
         idleWaitMillis = Long.parseLong(value(p, "redis.queue.consumer.idle-wait-millis", "REDIS_QUEUE_CONSUMER_IDLE_WAIT_MILLIS", "flink.telegram.bridge.idleWaitMillis", "1000"));
         callbackRegistryTtlSeconds = Long.parseLong(value(p, "telegram.callback-registry-ttl-seconds", "TELEGRAM_CALLBACK_REGISTRY_TTL_SECONDS", "flink.telegram.bridge.telegram.callbackRegistryTtlSeconds", "86400"));
+        telegramOutboundMaxAttempts = Math.max(1, Integer.parseInt(value(p, "telegram.outbound.max-attempts", "TELEGRAM_OUTBOUND_MAX_ATTEMPTS", "flink.telegram.bridge.telegram.outboundMaxAttempts", "3")));
+        telegramOutboundRetryInitialBackoffMillis = Math.max(0L, Long.parseLong(value(p, "telegram.outbound.retry-initial-backoff-millis", "TELEGRAM_OUTBOUND_RETRY_INITIAL_BACKOFF_MILLIS", "flink.telegram.bridge.telegram.outboundRetryInitialBackoffMillis", "500")));
+        telegramOutboundDeadLetterEnabled = parseBooleanDefaultTrue(value(p, "telegram.outbound.dead-letter.enabled", "TELEGRAM_OUTBOUND_DEAD_LETTER_ENABLED", "flink.telegram.bridge.telegram.outboundDeadLetterEnabled", "true"));
+        telegramOutboundDeadLetterStream = value(p, "telegram.outbound.dead-letter.stream", "TELEGRAM_OUTBOUND_DEAD_LETTER_STREAM", "flink.telegram.bridge.telegram.outboundDeadLetterStream", "harness:outbound:dead-letter");
+        telegramInboundImageMaxBytes = Math.max(1L, Long.parseLong(value(p, "telegram.inbound.image.max-bytes", "TELEGRAM_INBOUND_IMAGE_MAX_BYTES", "flink.telegram.bridge.telegram.inboundImageMaxBytes", "10485760")));
+        telegramInboundImageMaxCount = Math.max(1, Integer.parseInt(value(p, "telegram.inbound.image.max-count", "TELEGRAM_INBOUND_IMAGE_MAX_COUNT", "flink.telegram.bridge.telegram.inboundImageMaxCount", "10")));
+        telegramInboundImageConnectTimeoutMillis = Math.max(1L, Long.parseLong(value(p, "telegram.inbound.image.connect-timeout-millis", "TELEGRAM_INBOUND_IMAGE_CONNECT_TIMEOUT_MILLIS", "flink.telegram.bridge.telegram.inboundImageConnectTimeoutMillis", "10000")));
+        telegramInboundImageReadTimeoutMillis = Math.max(1L, Long.parseLong(value(p, "telegram.inbound.image.read-timeout-millis", "TELEGRAM_INBOUND_IMAGE_READ_TIMEOUT_MILLIS", "flink.telegram.bridge.telegram.inboundImageReadTimeoutMillis", "30000")));
+        telegramInboundImageCallTimeoutMillis = Math.max(1L, Long.parseLong(value(p, "telegram.inbound.image.call-timeout-millis", "TELEGRAM_INBOUND_IMAGE_CALL_TIMEOUT_MILLIS", "flink.telegram.bridge.telegram.inboundImageCallTimeoutMillis", "60000")));
+        telegramOutboundImageMaxBytes = Math.max(1L, Long.parseLong(value(p, "telegram.outbound.image.max-bytes", "TELEGRAM_OUTBOUND_IMAGE_MAX_BYTES", "flink.telegram.bridge.telegram.outboundImageMaxBytes", "10485760")));
         inboundPrivateOnly = parseBooleanDefaultTrue(value(p, "telegram.inbound.private-only", "TELEGRAM_INBOUND_PRIVATE_ONLY", "flink.telegram.bridge.telegram.inboundPrivateOnly", "true"));
         groupMessageEnabled = parseBooleanDefaultFalse(value(p, "telegram.group-message.enabled", "TELEGRAM_GROUP_MESSAGE_ENABLED", "flink.telegram.bridge.telegram.groupMessageEnabled", "false"));
         legacyToken = value(p, "telegram.bot-token", "TELEGRAM_BOT_TOKEN", "flink.telegram.bridge.telegram.botToken", "");
@@ -38,6 +50,16 @@ public final class AppConfig {
     public String harnessRedisInboundStream() { return inboundStream; } public String harnessRedisOutboundStream() { return outboundStream; }
     public String harnessRedisConsumerGroup() { return consumerGroup; } public long redisQueueConsumerIdleWaitMillis() { return idleWaitMillis; }
     public long callbackRegistryTtlSeconds() { return callbackRegistryTtlSeconds; }
+    public int telegramOutboundMaxAttempts() { return telegramOutboundMaxAttempts; }
+    public long telegramOutboundRetryInitialBackoffMillis() { return telegramOutboundRetryInitialBackoffMillis; }
+    public boolean telegramOutboundDeadLetterEnabled() { return telegramOutboundDeadLetterEnabled; }
+    public String telegramOutboundDeadLetterStream() { return telegramOutboundDeadLetterStream; }
+    public long telegramInboundImageMaxBytes() { return telegramInboundImageMaxBytes; }
+    public int telegramInboundImageMaxCount() { return telegramInboundImageMaxCount; }
+    public long telegramInboundImageConnectTimeoutMillis() { return telegramInboundImageConnectTimeoutMillis; }
+    public long telegramInboundImageReadTimeoutMillis() { return telegramInboundImageReadTimeoutMillis; }
+    public long telegramInboundImageCallTimeoutMillis() { return telegramInboundImageCallTimeoutMillis; }
+    public long telegramOutboundImageMaxBytes() { return telegramOutboundImageMaxBytes; }
     public boolean inboundPrivateOnly() { return inboundPrivateOnly; }
     public boolean groupMessageEnabled() { return groupMessageEnabled; }
     public List<TelegramBotConfig> telegramBots() { return telegramBots; }
