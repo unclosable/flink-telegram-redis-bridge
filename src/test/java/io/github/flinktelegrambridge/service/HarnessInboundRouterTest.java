@@ -205,20 +205,111 @@ class HarnessInboundRouterTest {
         assertEquals("message", router.route(message("group")).orElseThrow().type());
     }
 
+    @Test
+    void inboundAllowedUserIdsAdmitOnlyConfiguredUsers() {
+        HarnessInboundRouter router = new HarnessInboundRouter(new FakeRegistry(), true, java.util.Set.of(7L));
+
+        assertTrue(router.route(message("private")).isPresent());
+        assertTrue(router.route(messageForUser("private", 8L)).isEmpty());
+        assertTrue(router.route(messageForUser("private", null)).isEmpty());
+    }
+
+    @Test
+    void inboundAllowedUserIdsIgnoreNonAllowedCallbacksAndEmptyListAllowsAll() {
+        FakeRegistry registry = new FakeRegistry();
+        registry.register(new QuestionCallbackBinding("callback-key", "c", "telegram:chat:12345", "q", "yes", "12345", "", false));
+        HarnessInboundRouter restricted = new HarnessInboundRouter(registry, true, java.util.Set.of(8L));
+
+        QuestionCallbackResult rejected = restricted.handleCallback(callback("callback-key", "12345", ""));
+        assertFalse(rejected.handled());
+        assertEquals("This action is no longer available.", rejected.acknowledgement());
+        assertTrue(rejected.envelope().isEmpty());
+
+        HarnessInboundRouter allowAll = new HarnessInboundRouter(new FakeRegistry(), true, java.util.Set.of());
+        assertTrue(allowAll.route(messageForUser("private", null)).isPresent());
+    }
+
+    @Test
+    void inboundAllowedUserIdsAcceptAllowedCallbacksAndRejectNullCallbackSenders() {
+        FakeRegistry registry = new FakeRegistry();
+        registry.register(new QuestionCallbackBinding("allowed", "c", "telegram:ops-bot:chat:12345", "q", "yes", "12345", "ops-bot", false));
+        registry.register(new QuestionCallbackBinding("null-sender", "c", "telegram:ops-bot:chat:12345", "q", "yes", "12345", "ops-bot", false));
+        HarnessInboundRouter router = new HarnessInboundRouter(registry, true, java.util.Set.of(7L));
+
+        var accepted = router.route(callback("allowed", "12345", "ops-bot")).orElseThrow();
+        assertEquals("question_answer", accepted.type());
+        assertEquals(7L, accepted.metadata().get("fromUserId"));
+        assertFalse(registry.bindings.containsKey("allowed"));
+        assertFalse(router.route(callbackForUser("null-sender", "12345", "ops-bot", null)).isPresent());
+        assertTrue(registry.bindings.containsKey("null-sender"));
+    }
+
+    @Test
+    void inboundAllowedUserIdsGateRenewAndImageOnlyMessages() {
+        HarnessInboundRouter router = new HarnessInboundRouter(new FakeRegistry(), true, java.util.Set.of(7L));
+
+        assertTrue(router.route(messageForUser("private", 8L, "/renew")).isEmpty());
+        assertEquals("system_command", router.route(messageForUser("private", 7L, "/renew")).orElseThrow().type());
+
+        TelegramPayloads.TelegramInboundImage image = new TelegramPayloads.TelegramInboundImage("image/jpeg", "photo.jpg", 1, 1, "AA==");
+        assertTrue(router.route(imageOnlyMessage(8L, image)).isEmpty());
+        var accepted = router.route(imageOnlyMessage(7L, image)).orElseThrow();
+        assertEquals("message", accepted.type());
+        assertEquals("photo.jpg", accepted.content().get("images").get(0).get("name").asText());
+    }
+
+    @Test
+    void inboundAllowedUserIdsGateFreeTextRepliesBeforeRegistryLookup() {
+        FakeRegistry registry = new FakeRegistry();
+        registry.pendingFreeText = new QuestionCallbackBinding(
+                "free", "c", "telegram:ops-bot:chat:12345", "reason", "", "12345", "ops-bot",
+                false, java.util.List.of(), null, false, true);
+        HarnessInboundRouter router = new HarnessInboundRouter(registry, true, java.util.Set.of(7L));
+        TelegramPayloads.TelegramInboundMessage denied = new TelegramPayloads.TelegramInboundMessage(
+                "telegram", "ops-bot", "message", 100, 12, "12345", "private", null,
+                8L, "mallory", "Mallory", "blocked reply", 1700000000, "{}", null, null, 77);
+        TelegramPayloads.TelegramInboundMessage allowed = new TelegramPayloads.TelegramInboundMessage(
+                "telegram", "ops-bot", "message", 101, 13, "12345", "private", null,
+                7L, "alice", "Alice", "accepted reply", 1700000000, "{}", null, null, 77);
+
+        assertTrue(router.route(denied).isEmpty());
+        assertEquals("free", registry.pendingFreeText.callbackKey());
+        assertEquals("question_answer", router.route(allowed).orElseThrow().type());
+        assertNull(registry.pendingFreeText);
+    }
+
     private static TelegramPayloads.TelegramInboundMessage message(String chatType) {
         return message(chatType, "ordinary message");
     }
 
     private static TelegramPayloads.TelegramInboundMessage message(String chatType, String text) {
+        return messageForUser(chatType, 7L, text);
+    }
+
+    private static TelegramPayloads.TelegramInboundMessage messageForUser(String chatType, Long fromUserId) {
+        return messageForUser(chatType, fromUserId, "ordinary message");
+    }
+
+    private static TelegramPayloads.TelegramInboundMessage messageForUser(String chatType, Long fromUserId, String text) {
         return new TelegramPayloads.TelegramInboundMessage(
                 "telegram", "", "message", 1, 2, "12345", chatType, null,
-                7L, null, null, text, 1, "{}");
+                fromUserId, null, null, text, 1, "{}");
     }
 
     private static TelegramPayloads.TelegramInboundMessage callback(String key, String chatId, String botId) {
+        return callbackForUser(key, chatId, botId, 7L);
+    }
+
+    private static TelegramPayloads.TelegramInboundMessage callbackForUser(String key, String chatId, String botId, Long fromUserId) {
         return new TelegramPayloads.TelegramInboundMessage(
                 "telegram", botId, "callback_query", 99, 11, chatId, "private", null,
-                7L, "alice", "Alice", null, 1700000000, "{}", "callback-id", "hq:" + key);
+                fromUserId, "alice", "Alice", null, 1700000000, "{}", "callback-id", "hq:" + key);
+    }
+
+    private static TelegramPayloads.TelegramInboundMessage imageOnlyMessage(Long fromUserId, TelegramPayloads.TelegramInboundImage image) {
+        return new TelegramPayloads.TelegramInboundMessage(
+                "telegram", "", "message", 1, 2, "12345", "private", null,
+                fromUserId, null, null, null, 1, "{}", null, null, null, java.util.List.of(image));
     }
 
     private static final class FakeRegistry implements QuestionCallbackRegistry {

@@ -4,10 +4,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AppConfigTelegramBotsTest {
@@ -21,6 +23,7 @@ class AppConfigTelegramBotsTest {
                     "flink.telegram.bridge.telegram.bots.2.token",
                     "flink.telegram.bridge.telegram.bots.2.default-chat-id",
                     "flink.telegram.bridge.telegram.inboundPrivateOnly",
+                    "flink.telegram.bridge.telegram.inboundAllowedUserIds",
                     "flink.telegram.bridge.telegram.groupMessageEnabled");
 
     @AfterEach
@@ -110,6 +113,39 @@ class AppConfigTelegramBotsTest {
         }
         System.setProperty("flink.telegram.bridge.telegram.groupMessageEnabled", "true");
         assertTrue(createConfig(new Properties()).groupMessageEnabled());
+    }
+
+    @Test
+    void parsesInboundAllowedUserIdsWithEmptyDefaultAndSystemOverride() throws Exception {
+        Properties properties = new Properties();
+        properties.setProperty("telegram.inbound.allowed-user-ids", " 7365099493, , 42,7365099493 ");
+        assertEquals(java.util.Set.of(7365099493L, 42L), createConfig(properties).inboundAllowedUserIds());
+        assertTrue(createConfig(new Properties()).inboundAllowedUserIds().isEmpty());
+
+        System.setProperty("flink.telegram.bridge.telegram.inboundAllowedUserIds", " 7, 8 ");
+        assertEquals(java.util.Set.of(7L, 8L), createConfig(properties).inboundAllowedUserIds());
+    }
+
+    @Test
+    void rejectsMalformedInboundAllowedUserIds() {
+        Properties properties = new Properties();
+        properties.setProperty("telegram.inbound.allowed-user-ids", "7365099493,not-a-user-id");
+
+        InvocationTargetException exception = assertThrows(InvocationTargetException.class, () -> createConfig(properties));
+        assertTrue(exception.getCause() instanceof IllegalArgumentException);
+        assertTrue(exception.getCause().getMessage().contains("not-a-user-id"));
+    }
+
+    @Test
+    void rejectsNonPositiveInboundAllowedUserIds() {
+        for (String invalidUserId : List.of("0", "-7")) {
+            Properties properties = new Properties();
+            properties.setProperty("telegram.inbound.allowed-user-ids", "7365099493," + invalidUserId);
+
+            InvocationTargetException exception = assertThrows(InvocationTargetException.class, () -> createConfig(properties));
+            assertTrue(exception.getCause() instanceof IllegalArgumentException);
+            assertTrue(exception.getCause().getMessage().contains(invalidUserId));
+        }
     }
 
     private static AppConfig createConfig(Properties properties) throws Exception {

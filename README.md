@@ -49,6 +49,7 @@ Submit `io.github.flinktelegrambridge.pipeline.TelegramToHarnessRedisPipeline` a
 | `TELEGRAM_BOT_1_TOKEN` | yes | First Telegram bot credential |
 | `TELEGRAM_BOT_1_DEFAULT_CHAT_ID` | no | Fallback destination for this bot |
 | `TELEGRAM_INBOUND_PRIVATE_ONLY` | no | Accept only private inbound chats; default `true` |
+| `TELEGRAM_INBOUND_ALLOWED_USER_IDS` | no | Comma-separated Telegram user IDs allowed to create inbound envelopes. Blank entries are ignored; the default empty value allows all users for backward compatibility. |
 | `TELEGRAM_GROUP_MESSAGE_ENABLED` | no | Enable outbound `group_message` delivery; default `false` |
 | `TELEGRAM_OUTBOUND_MAX_ATTEMPTS` | no | Bounded attempts for transient Telegram failures; default `3` |
 | `TELEGRAM_OUTBOUND_RETRY_INITIAL_BACKOFF_MILLIS` | no | Initial retry backoff (then exponential jitter); default `500` |

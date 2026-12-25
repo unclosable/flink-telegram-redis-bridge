@@ -7,6 +7,7 @@ import io.github.flinktelegrambridge.registry.QuestionCallbackRegistry;
 
 import java.util.Optional;
 import java.util.List;
+import java.util.Set;
 
 /** Converts ordinary Telegram messages and registered question callbacks to inbound envelopes. */
 public final class HarnessInboundRouter {
@@ -15,18 +16,24 @@ public final class HarnessInboundRouter {
     public static final String PRIVATE_CHAT_TYPE = "private";
     private final QuestionCallbackRegistry callbackRegistry;
     private final boolean privateOnly;
+    private final Set<Long> inboundAllowedUserIds;
 
     public HarnessInboundRouter(QuestionCallbackRegistry callbackRegistry) {
         this(callbackRegistry, true);
     }
 
     public HarnessInboundRouter(QuestionCallbackRegistry callbackRegistry, boolean privateOnly) {
+        this(callbackRegistry, privateOnly, Set.of());
+    }
+
+    public HarnessInboundRouter(QuestionCallbackRegistry callbackRegistry, boolean privateOnly, Set<Long> inboundAllowedUserIds) {
         this.callbackRegistry = callbackRegistry;
         this.privateOnly = privateOnly;
+        this.inboundAllowedUserIds = Set.copyOf(inboundAllowedUserIds);
     }
 
     public Optional<HarnessEnvelope> route(TelegramPayloads.TelegramInboundMessage inbound) {
-        if (!isPrivateChat(inbound)) return Optional.empty();
+        if (!isAdmitted(inbound)) return Optional.empty();
         if ("callback_query".equals(inbound.updateType())) return handleCallback(inbound).envelope();
         if (inbound.chatId() == null || inbound.chatId().isBlank()
                 || ((inbound.text() == null || inbound.text().isBlank()) && inbound.images().isEmpty())) {
@@ -51,7 +58,7 @@ public final class HarnessInboundRouter {
     }
 
     public QuestionCallbackResult handleCallback(TelegramPayloads.TelegramInboundMessage inbound) {
-        if (!isPrivateChat(inbound)) return QuestionCallbackResult.ignored("This action is no longer available.");
+        if (!isAdmitted(inbound)) return QuestionCallbackResult.ignored("This action is no longer available.");
         if (inbound.callbackQueryId() == null || inbound.callbackQueryId().isBlank()
                 || inbound.callbackData() == null || !inbound.callbackData().startsWith(CALLBACK_PREFIX)) {
             return QuestionCallbackResult.ignored("This action is no longer available.");
@@ -108,6 +115,12 @@ public final class HarnessInboundRouter {
 
     private boolean isPrivateChat(TelegramPayloads.TelegramInboundMessage inbound) {
         return !privateOnly || PRIVATE_CHAT_TYPE.equals(inbound.chatType());
+    }
+
+    private boolean isAdmitted(TelegramPayloads.TelegramInboundMessage inbound) {
+        return isPrivateChat(inbound)
+                && (inboundAllowedUserIds.isEmpty()
+                || (inbound.fromUserId() != null && inboundAllowedUserIds.contains(inbound.fromUserId())));
     }
 
     private static HarnessEnvelope questionAnswer(

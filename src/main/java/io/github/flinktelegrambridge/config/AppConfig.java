@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.Serializable;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
@@ -16,6 +17,7 @@ public final class AppConfig {
     private final long idleWaitMillis, callbackRegistryTtlSeconds, telegramOutboundRetryInitialBackoffMillis, telegramInboundImageMaxBytes, telegramOutboundImageMaxBytes, telegramInboundImageConnectTimeoutMillis, telegramInboundImageReadTimeoutMillis, telegramInboundImageCallTimeoutMillis;
     private final int telegramOutboundMaxAttempts, telegramInboundImageMaxCount;
     private final boolean inboundPrivateOnly, groupMessageEnabled, telegramOutboundDeadLetterEnabled;
+    private final Set<Long> inboundAllowedUserIds;
     private final String telegramOutboundDeadLetterStream;
     private final String legacyToken, defaultChatId;
     private final List<TelegramBotConfig> telegramBots;
@@ -40,6 +42,7 @@ public final class AppConfig {
         telegramInboundImageCallTimeoutMillis = Math.max(1L, Long.parseLong(value(p, "telegram.inbound.image.call-timeout-millis", "TELEGRAM_INBOUND_IMAGE_CALL_TIMEOUT_MILLIS", "flink.telegram.bridge.telegram.inboundImageCallTimeoutMillis", "60000")));
         telegramOutboundImageMaxBytes = Math.max(1L, Long.parseLong(value(p, "telegram.outbound.image.max-bytes", "TELEGRAM_OUTBOUND_IMAGE_MAX_BYTES", "flink.telegram.bridge.telegram.outboundImageMaxBytes", "10485760")));
         inboundPrivateOnly = parseBooleanDefaultTrue(value(p, "telegram.inbound.private-only", "TELEGRAM_INBOUND_PRIVATE_ONLY", "flink.telegram.bridge.telegram.inboundPrivateOnly", "true"));
+        inboundAllowedUserIds = parseInboundAllowedUserIds(value(p, "telegram.inbound.allowed-user-ids", "TELEGRAM_INBOUND_ALLOWED_USER_IDS", "flink.telegram.bridge.telegram.inboundAllowedUserIds", ""));
         groupMessageEnabled = parseBooleanDefaultFalse(value(p, "telegram.group-message.enabled", "TELEGRAM_GROUP_MESSAGE_ENABLED", "flink.telegram.bridge.telegram.groupMessageEnabled", "false"));
         legacyToken = value(p, "telegram.bot-token", "TELEGRAM_BOT_TOKEN", "flink.telegram.bridge.telegram.botToken", "");
         defaultChatId = value(p, "telegram.outbound.default-chat-id", "TELEGRAM_OUTBOUND_DEFAULT_CHAT_ID", "flink.telegram.bridge.telegram.defaultChatId", "");
@@ -61,6 +64,7 @@ public final class AppConfig {
     public long telegramInboundImageCallTimeoutMillis() { return telegramInboundImageCallTimeoutMillis; }
     public long telegramOutboundImageMaxBytes() { return telegramOutboundImageMaxBytes; }
     public boolean inboundPrivateOnly() { return inboundPrivateOnly; }
+    public Set<Long> inboundAllowedUserIds() { return inboundAllowedUserIds; }
     public boolean groupMessageEnabled() { return groupMessageEnabled; }
     public List<TelegramBotConfig> telegramBots() { return telegramBots; }
     public Set<String> telegramBotIds() { return telegramBots.stream().map(TelegramBotConfig::id).collect(java.util.stream.Collectors.toUnmodifiableSet()); }
@@ -75,5 +79,22 @@ public final class AppConfig {
     private static AppConfig loadConfig() { Properties p=new Properties(); try(InputStream in=AppConfig.class.getClassLoader().getResourceAsStream("application.properties")){if(in!=null)p.load(in);}catch(IOException e){throw new UncheckedIOException(e);} return new AppConfig(p); }
     private static boolean parseBooleanDefaultTrue(String value) { String v = value == null ? "" : value.trim(); return !"false".equalsIgnoreCase(v); }
     private static boolean parseBooleanDefaultFalse(String value) { String v = value == null ? "" : value.trim(); return "true".equalsIgnoreCase(v); }
+    private static Set<Long> parseInboundAllowedUserIds(String value) {
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (String entry : value.split(",")) {
+            String token = entry.trim();
+            if (token.isEmpty()) continue;
+            try {
+                long userId = Long.parseLong(token);
+                if (userId <= 0) {
+                    throw new IllegalArgumentException("Invalid Telegram inbound allowed user ID: " + token);
+                }
+                userIds.add(userId);
+            } catch (NumberFormatException exception) {
+                throw new IllegalArgumentException("Invalid Telegram inbound allowed user ID: " + token, exception);
+            }
+        }
+        return Set.copyOf(userIds);
+    }
     private static String value(Properties p,String key,String env,String sys,String fallback) { String v=System.getProperty(sys); if(v==null||v.isBlank())v=System.getenv(env); if(v==null||v.isBlank())v=p.getProperty(key); return v==null||v.isBlank()?fallback:v.trim(); }
 }

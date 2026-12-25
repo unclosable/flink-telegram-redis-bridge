@@ -32,7 +32,7 @@ public final class TelegramToHarnessEnvelopeFunction extends RichFlatMapFunction
     @Override
     public void open(OpenContext openContext) {
         callbackRegistry = providedRegistry == null ? new LettuceQuestionCallbackRegistry(AppConfig.load()) : providedRegistry;
-        router = new HarnessInboundRouter(callbackRegistry, AppConfig.load().inboundPrivateOnly());
+        router = new HarnessInboundRouter(callbackRegistry, AppConfig.load().inboundPrivateOnly(), AppConfig.load().inboundAllowedUserIds());
         responder = providedResponder == null ? new TelegramBotCallbackResponder(AppConfig.load()) : providedResponder;
     }
 
